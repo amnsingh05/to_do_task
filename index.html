@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>To-Do</title>
+
+  <!-- Bootstrap (for spacing) -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <!-- Font Awesome -->
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" rel="stylesheet">
+
+  <!-- Link to external CSS file -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <main class="app container">
+
+    <!-- Header -->
+    <header class="topbar">
+      <div>
+        <h1 class="title">My Day</h1>
+        <div class="date" id="today"></div>
+      </div>
+
+      <div class="icons">
+        <button class="icon-btn" id="themeToggle" title="Toggle theme">
+            <i class="fa-solid fa-lightbulb"></i>
+        </button>
+
+        <button class="icon-btn" id="menuBtn" title="More">
+          <i class="fa-solid fa-ellipsis"></i>
+        </button>
+
+        <div class="menu-popup" id="menuPopup" aria-hidden="true">
+          <div class="section-title">Sort</div>
+          <button class="menu-item" id="sortCreated">Created Date (default)</button>
+          <button class="menu-item" id="sortDeadline">Deadline (earliest)</button>
+          <button class="menu-item" id="sortAlpha">Alphabet (A → Z)</button>
+          <hr />
+          <div class="section-title">Text Size</div>
+          <button class="menu-item" id="textSmall">Small</button>
+          <button class="menu-item" id="textMedium">Medium</button>
+          <button class="menu-item" id="textLarge">Large</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Active / incomplete tasks -->
+    <section class="tasks" id="taskList"></section>
+
+    <!-- Completed toggle -->
+    <div id="completedToggleBox" style="display:none; margin-top:12px;">
+      <button id="toggleCompletedBtn" class="icon-btn" style="width:100%; text-align:left;">
+        <i class="fa-solid fa-chevron-down"></i> <span id="toggleLabel">Show Completed Tasks</span> (<span id="completedCount">0</span>)
+      </button>
+    </div>
+
+    <!-- Completed tasks list (collapsed by default) -->
+    <section class="completed-list" id="completedList" style="display:none; margin-top:8px;"></section>
+
+    <!-- Bottom input: includes optional inline deadline inputs (hidden by default) -->
+    <form id="taskForm" class="bottom-input" autocomplete="off">
+      <input id="taskText" type="text" placeholder="Add your task..." aria-label="Task text">
+      <button type="button" class="calendar-btn" id="toggleDeadlineBtn" title="Add deadline">
+        <i class="fa-regular fa-calendar"></i>
+      </button>
+
+      <div class="inline-deadline" id="inlineDeadline" aria-hidden="true">
+        <input id="taskDate" type="date" title="Deadline date">
+        <input id="taskTime" type="time" title="Deadline time">
+        <button type="button" id="clearDeadline" class="calendar-btn" title="Clear deadline"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+
+      <button type="submit" class="add-btn" title="Add task"><i class="fa-solid fa-plus"></i></button>
+    </form>
+
+  </main>
+
+  <audio id="successSound"><source src="https://www.fesliyanstudios.com/play-mp3/387" type="audio/mp3"></audio>
+
+  <!-- INLINE JS (keeps HTML + CSS separate as requested) -->
+  <script>
+    /* ========= DATA MODEL ========= */
+    const STORAGE_KEY = "todo_tasks_with_deadlines_v1";
+    function Task(text, deadlineISO = null, starred = false, done = false, createdAt = null) {
+      this.text = text;
+      this.deadline = deadlineISO;    // null or ISO string
+      this.starred = starred;
+      this.done = done;
+      this.createdAt = createdAt || new Date().toISOString();
+    }
+
+    /* ========= STATE ========= */
+    let tasks = [];
+    let sortMode = "created"; // "created" | "deadline" | "alpha"
+    let textSize = localStorage.getItem("todo_text_size") || "medium"; // "small" | "medium" | "large"
+    let completedVisible = false;
+
+    /* ========= DOM ========= */
+    const taskList = document.getElementById("taskList");
+    const completedList = document.getElementById("completedList");
+    const completedToggleBox = document.getElementById("completedToggleBox");
+    const toggleCompletedBtn = document.getElementById("toggleCompletedBtn");
+    const completedCountEl = document.getElementById("completedCount");
+    const toggleLabel = document.getElementById("toggleLabel");
+
+    const form = document.getElementById("taskForm");
+    const input = document.getElementById("taskText");
+    const dateInput = document.getElementById("taskDate");
+    const timeInput = document.getElementById("taskTime");
+    const inlineDeadline = document.getElementById("inlineDeadline");
+    const toggleDeadlineBtn = document.getElementById("toggleDeadlineBtn");
+    const clearDeadlineBtn = document.getElementById("clearDeadline");
+
+    const todayEl = document.getElementById("today");
+    const successSound = document.getElementById("successSound");
+
+    const menuBtn = document.getElementById("menuBtn");
+    const menuPopup = document.getElementById("menuPopup");
+    const sortCreatedBtn = document.getElementById("sortCreated");
+    const sortDeadlineBtn = document.getElementById("sortDeadline");
+    const sortAlphaBtn = document.getElementById("sortAlpha");
+    const textSmallBtn = document.getElementById("textSmall");
+    const textMediumBtn = document.getElementById("textMedium");
+    const textLargeBtn = document.getElementById("textLarge");
+
+    /* ========= UTILITIES ========= */
+    (function showDate(){
+      const d = new Date();
+      const opts = { weekday: 'long', day: 'numeric', month: 'long' };
+      todayEl.textContent = d.toLocaleDateString(undefined, opts);
+    })();
+
+    function loadTasks() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        tasks = raw ? JSON.parse(raw) : [];
+      } catch (e) {
+        tasks = [];
+      }
+    }
+    function saveTasks() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+    }
+
+    function applyTextSize() {
+      document.documentElement.classList.remove("text-small","text-medium","text-large");
+      document.documentElement.classList.add(textSize === "small" ? "text-small" : textSize === "large" ? "text-large" : "text-medium");
+      localStorage.setItem("todo_text_size", textSize);
+    }
+
+    /* Sorting helpers */
+    function deadlineValue(deadlineISO) {
+      if (!deadlineISO) return Infinity;
+      return new Date(deadlineISO).getTime();
+    }
+    function sortTasksArray(arr) {
+      if (sortMode === "deadline") {
+        arr.sort((a,b) => {
+          const da = deadlineValue(a.deadline), db = deadlineValue(b.deadline);
+          if (da === db) return a.createdAt.localeCompare(b.createdAt);
+          return da - db;
+        });
+      } else if (sortMode === "alpha") {
+        arr.sort((a,b) => a.text.localeCompare(b.text));
+      } else {
+        arr.sort((a,b) => a.createdAt.localeCompare(b.createdAt));
+      }
+      // keep starred before others
+      arr.sort((a,b) => (b.starred - a.starred) || 0);
+    }
+
+    /* ========= RENDER ========= */
+    function renderTasks() {
+      const incomplete = tasks.filter(t => !t.done);
+      const complete = tasks.filter(t => t.done);
+
+      const incCopy = incomplete.slice();
+      const compCopy = complete.slice();
+      sortTasksArray(incCopy);
+      sortTasksArray(compCopy);
+
+      taskList.innerHTML = "";
+      incCopy.forEach(t => taskList.appendChild(buildTaskCard(t)));
+
+      if (complete.length > 0) {
+        completedToggleBox.style.display = "block";
+        completedCountEl.textContent = complete.length;
+      } else {
+        completedToggleBox.style.display = "none";
+        completedCountEl.textContent = 0;
+        completedVisible = false;
+      }
+
+      completedList.innerHTML = "";
+      compCopy.forEach(t => completedList.appendChild(buildTaskCard(t)));
+      completedList.style.display = (completedVisible && complete.length > 0) ? "flex" : "none";
+
+      updateToggleText();
+      saveTasks();
+    }
+
+    function formatDeadline(deadlineISO) {
+      if (!deadlineISO) return "";
+      const d = new Date(deadlineISO);
+      const datePart = d.toLocaleDateString(undefined, { month:'short', day:'numeric' });
+      const timePart = d.toLocaleTimeString(undefined,{hour:'numeric', minute:'2-digit'});
+      return datePart + " • " + timePart;
+    }
+
+    function buildTaskCard(t) {
+      const card = document.createElement("div");
+      card.className = "task-card";
+
+      const left = document.createElement("div"); left.className = "task-left";
+      const circle = document.createElement("button");
+      circle.className = "check-circle" + (t.done ? " done" : "");
+      circle.innerHTML = t.done ? '<i class="fa-solid fa-check"></i>' : '';
+      circle.title = t.done ? "Mark as not done" : "Mark done";
+      circle.onclick = () => { t.done = !t.done; if (t.done && successSound) successSound.play(); renderTasks(); };
+
+      const textWrap = document.createElement("div");
+      const title = document.createElement("p"); title.className = "task-title" + (t.done ? " completed" : ""); title.textContent = t.text;
+      const sub = document.createElement("p"); sub.className = "task-sub"; sub.textContent = t.deadline ? formatDeadline(t.deadline) : "Tasks";
+
+      textWrap.appendChild(title); textWrap.appendChild(sub);
+      left.appendChild(circle); left.appendChild(textWrap);
+
+      const right = document.createElement("div"); right.className = "task-right";
+      const starBtn = document.createElement("button"); starBtn.className = "icon-small";
+      starBtn.innerHTML = t.starred ? '<i class="fa-solid fa-star"></i>' : '<i class="fa-regular fa-star"></i>';
+      starBtn.title = t.starred ? "Unstar" : "Star";
+      starBtn.onclick = () => { t.starred = !t.starred; renderTasks(); };
+
+      const editBtn = document.createElement("button"); editBtn.className = "icon-small";
+      editBtn.innerHTML = '<i class="fa-solid fa-pen"></i>'; editBtn.title = "Edit";
+      editBtn.onclick = () => { const newText = prompt("Edit task:", t.text); if (newText !== null) { t.text = newText.trim() || t.text; renderTasks(); } };
+
+      const delBtn = document.createElement("button"); delBtn.className = "icon-small";
+      delBtn.innerHTML = '<i class="fa-solid fa-trash"></i>'; delBtn.title = "Delete";
+      delBtn.onclick = () => { tasks = tasks.filter(x => x !== t); renderTasks(); };
+
+      right.appendChild(starBtn); right.appendChild(editBtn); right.appendChild(delBtn);
+      card.appendChild(left); card.appendChild(right);
+      return card;
+    }
+
+    function updateToggleText() {
+      const n = completedCountEl.textContent || "0";
+      toggleLabel.textContent = completedVisible ? "Hide Completed Tasks" : "Show Completed Tasks";
+      toggleCompletedBtn.innerHTML = (completedVisible ? '<i class="fa-solid fa-chevron-up"></i> ' : '<i class="fa-solid fa-chevron-down"></i> ') + toggleLabel.textContent + ' (' + n + ')';
+    }
+
+    /* ========= EVENTS ========= */
+    toggleCompletedBtn.addEventListener("click", () => { completedVisible = !completedVisible; completedList.style.display = completedVisible ? "flex" : "none"; updateToggleText(); });
+
+    toggleDeadlineBtn.addEventListener("click", () => {
+      inlineDeadline.style.display = inlineDeadline.style.display === "flex" ? "none" : "flex";
+      if (inlineDeadline.style.display === "flex") dateInput.focus();
+    });
+    clearDeadlineBtn.addEventListener("click", () => { dateInput.value = ""; timeInput.value = ""; inlineDeadline.style.display = "none"; });
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const text = input.value.trim(); if (!text) return;
+      let deadlineISO = null;
+      if (dateInput && dateInput.value) {
+        const datePart = dateInput.value;
+        const timePart = timeInput.value || "00:00";
+        const iso = new Date(datePart + "T" + timePart);
+        if (!isNaN(iso.getTime())) deadlineISO = iso.toISOString();
+      }
+      tasks.push(new Task(text, deadlineISO));
+      input.value = ""; dateInput.value = ""; timeInput.value = ""; inlineDeadline.style.display = "none";
+      renderTasks();
+    });
+
+    menuBtn.addEventListener("click", (e) => { e.stopPropagation(); menuPopup.style.display = menuPopup.style.display === "flex" ? "none" : "flex"; });
+    document.addEventListener("click", () => menuPopup.style.display = "none");
+
+    sortCreatedBtn.addEventListener("click", () => { sortMode = "created"; renderTasks(); menuPopup.style.display = "none"; });
+    sortDeadlineBtn.addEventListener("click", () => { sortMode = "deadline"; renderTasks(); menuPopup.style.display = "none"; });
+    sortAlphaBtn.addEventListener("click", () => { sortMode = "alpha"; renderTasks(); menuPopup.style.display = "none"; });
+
+    textSmallBtn.addEventListener("click", () => { textSize = "small"; applyTextSize(); menuPopup.style.display = "none"; });
+    textMediumBtn.addEventListener("click", () => { textSize = "medium"; applyTextSize(); menuPopup.style.display = "none"; });
+    textLargeBtn.addEventListener("click", () => { textSize = "large"; applyTextSize(); menuPopup.style.display = "none"; });
+
+    function applyTextSize() {
+      document.documentElement.classList.remove("text-small","text-medium","text-large");
+      document.documentElement.classList.add(textSize === "small" ? "text-small" : textSize === "large" ? "text-large" : "text-medium");
+      localStorage.setItem("todo_text_size", textSize);
+    }
+
+    /* ---------------------------
+   THEME TOGGLE SYSTEM
+---------------------------- */
+const themeToggle = document.getElementById("themeToggle");
+
+// Load saved theme
+let savedTheme = localStorage.getItem("todo_theme");
+if (savedTheme === "light") {
+  document.documentElement.classList.add("light-mode");
+}
+
+// Toggle theme
+themeToggle.addEventListener("click", () => {
+  document.documentElement.classList.toggle("light-mode");
+
+  const isLight = document.documentElement.classList.contains("light-mode");
+  localStorage.setItem("todo_theme", isLight ? "light" : "dark");
+});
+
+
+    /* ========= START ========= */
+    (function init() { const saved = localStorage.getItem("todo_text_size"); if (saved) textSize = saved; applyTextSize(); loadTasks(); renderTasks(); })();
+  </script>
+</body>
+</html>
